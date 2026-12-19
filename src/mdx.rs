@@ -6,9 +6,13 @@ use leptos::attr::custom::custom_attribute;
 use leptos::attr::any_attribute::IntoAnyAttribute;
 use regex::Regex;
 use std::collections::HashMap;
+use std::sync::LazyLock;
 use tl::{HTMLTag, Node};
 
 use crate::markdown::parse;
+
+static NEW_LINE_BETWEEN_TEXT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(.+)\n(.+)").unwrap());
 
 #[component]
 /// Renders a markdown source into a Leptos component.
@@ -99,9 +103,7 @@ pub fn process_element(
                      * Replace new lines with <br /> only if they are preceded and followed by text.
                      * to avoid adding <br /> to empty lines.
                      */
-                    let reg = Regex::new(r"(.+)\n(.+)").unwrap();
-
-                    let t = reg.replace_all(&t, |caps: &regex::Captures| {
+                    let t = NEW_LINE_BETWEEN_TEXT.replace_all(&t, |caps: &regex::Captures| {
                         format!("{} <br /> {}", &caps[1], &caps[2])
                     }).to_string();
 
