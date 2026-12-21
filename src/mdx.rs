@@ -4,6 +4,7 @@ use leptos::{
 };
 use leptos::attr::custom::custom_attribute;
 use leptos::attr::any_attribute::IntoAnyAttribute;
+use leptos::tachys::html::InertElement;
 use regex::Regex;
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -95,51 +96,29 @@ pub fn process_element(
     match el {
         Node::Comment(_comment) => return ().into_any(),
         Node::Raw(raw) => {
-            let text = String::from_utf8(raw.as_bytes().to_vec());
+            let mut text = raw.as_utf8_str().to_string();
 
-            if let Ok(t) = text {
-                if parse_new_lines {
-                    /*
-                     * Replace new lines with <br /> only if they are preceded and followed by text.
-                     * to avoid adding <br /> to empty lines.
-                     */
-                    let t = NEW_LINE_BETWEEN_TEXT.replace_all(&t, |caps: &regex::Captures| {
-                        format!("{} <br /> {}", &caps[1], &caps[2])
-                    }).to_string();
-
-                    return t.into_any();
-                }
-
-                return t.into_any();
-            } else {
-                println!("error parsing raw text: {:?}", text);
-                return ().into_any();
+            if parse_new_lines {
+                text = NEW_LINE_BETWEEN_TEXT
+                    .replace_all(&text, "$1 <br /> $2")
+                    .to_string();
             }
+
+            InertElement::new(text).into_any()
         }
         Node::Tag(tag) => {
+            let name = tag.name().as_utf8_str();
+
+            // we keep the line breaks into code and pre blocks
+            let parse_new_lines = parse_new_lines && name != "code" && name != "pre";
+
             let mut child_views = vec![];
-
-            let nodes = tag.children();
-
-            // Process children
-            nodes.top().iter().for_each(|node_handle| {
+            for node_handle in tag.children().top().iter() {
                 let node = node_handle.get(parser).expect("not a node");
-
-                /*
-                 * Inside code blocks we want to keep the new lines as they are.
-                 */
-                if tag.name().as_utf8_str() == "code" || tag.name().as_utf8_str() == "pre" {
-                    child_views.push(process_element(node, parser, components, false));
-                } else {
-                    child_views.push(process_element(node, parser, components, parse_new_lines));
-                }
-            });
-
-            let name_ref = tag.name().as_utf8_str();
-            let name = name_ref.as_ref();
-
+                child_views.push(process_element(node, parser, components, parse_new_lines));
+            }
             // Custom elements
-            if let Some(component) = components.get(name) {
+            if let Some(component) = components.get(&name) {
                 let attributes = tag.attributes();
 
                 let classes = attributes.class_iter().map_or(Vec::new(), |class_list| {
@@ -159,35 +138,35 @@ pub fn process_element(
                 });
             }
 
-            // HTML elements
-            html_element(&tag.clone(), child_views)
+            if child_views.is_empty() {
+                return InertElement::new(tag.raw().as_utf8_str().to_string()).into_any();
+            }
+
+            html_element(tag, child_views)
         }
     }
 }
 
+/// revert escaping of pulldown-cmark because when we use this with Leptos
+/// Leptos try escape again the content
+fn unescape(value: &str) -> String {
+    value
+        .replace("&quot;", "\"")
+        .replace("&#x27;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
 fn html_element(element: &HTMLTag, children: Vec<AnyView>) -> AnyView {
-    let attributes = element.attributes();
-
     let mut attrs = Vec::new();
-
-    let classes: Vec<String> = attributes.class_iter().map_or(Vec::new(), |class_list| {
-        class_list.map(|c| c.to_string()).collect()
-    });
-
-    for (k, v) in attributes.iter() {
-        let key = k.to_string();
-        if key == "class" {
-            continue;
+    for (key, value) in element.attributes().iter() {
+        let key = key.to_string();
+        // leptos escapes the values when rendering, so they are unescaped first
+        match value {
+            Some(value) => attrs.push(custom_attribute(key, unescape(&value)).into_any_attr()),
+            Option::None => attrs.push(custom_attribute(key, true).into_any_attr()),
         }
-        if let Some(v) = v {
-            attrs.push(custom_attribute(key, v.to_string()).into_any_attr());
-        } else {
-            attrs.push(custom_attribute(key, true).into_any_attr());
-        }
-    }
-
-    if !classes.is_empty() {
-        attrs.push(custom_attribute("class", classes.join(" ")).into_any_attr());
     }
 
     let tag_name = element.name().as_utf8_str().to_string();
