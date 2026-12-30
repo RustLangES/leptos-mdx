@@ -1,15 +1,14 @@
-use leptos::{
-    component, IntoView,
-    prelude::*
-};
-use leptos::attr::custom::custom_attribute;
 use leptos::attr::any_attribute::IntoAnyAttribute;
+use leptos::attr::custom::custom_attribute;
 use leptos::tachys::html::InertElement;
+use leptos::{component, prelude::*, IntoView};
 use regex::Regex;
+use shiki::HighlighterEngine;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 use tl::{HTMLTag, Node};
 
+use crate::highlight::highlight;
 use crate::markdown::parse;
 
 static NEW_LINE_BETWEEN_TEXT: LazyLock<Regex> =
@@ -44,13 +43,19 @@ pub struct MdxComponentProps {
 /// A collection of custom components.
 pub struct Components {
     components: HashMap<String, Box<dyn Fn(MdxComponentProps) -> AnyView>>,
+    highlighter: Option<&'static HighlighterEngine>,
 }
 
 impl Components {
     pub fn new() -> Self {
         Self {
             components: HashMap::new(),
+            highlighter: None,
         }
+    }
+
+    pub fn set_highlighter(&mut self, highlighter: &'static HighlighterEngine) {
+        self.highlighter = Some(highlighter);
     }
 
     /// Register a new custom component that won't receive any props.
@@ -85,6 +90,23 @@ impl Components {
     fn get(&self, name: &str) -> Option<&Box<dyn Fn(MdxComponentProps) -> AnyView>> {
         self.components.get(name)
     }
+
+    fn highlight(&self, tag: &HTMLTag, parser: &tl::Parser) -> Option<String> {
+        let highlighter = self.highlighter?;
+        let language = tag.attributes().get("data-lang")??.as_utf8_str();
+        if language.is_empty() {
+            return None;
+        }
+
+        let code = unescape(&tag.inner_text(parser));
+        match highlight(highlighter, code.trim_end(), &language) {
+            Ok(html) => Some(html),
+            Err(error) => {
+                eprintln!("can't highlight a `{language}` code block: {error}");
+                None
+            }
+        }
+    }
 }
 
 pub fn process_element(
@@ -108,6 +130,12 @@ pub fn process_element(
         }
         Node::Tag(tag) => {
             let name = tag.name().as_utf8_str();
+
+            if name == "pre" {
+                if let Some(html) = components.highlight(tag, parser) {
+                    return InertElement::new(html).into_any();
+                }
+            }
 
             // we keep the line breaks into code and pre blocks
             let parse_new_lines = parse_new_lines && name != "code" && name != "pre";
