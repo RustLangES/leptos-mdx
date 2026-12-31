@@ -802,7 +802,6 @@ dependencies = [
  "femark",
  "frontmatter",
  "leptos",
- "regex",
  "shiki",
  "shiki-langs",
  "tl",

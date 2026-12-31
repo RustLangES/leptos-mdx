@@ -2,17 +2,12 @@ use leptos::attr::any_attribute::IntoAnyAttribute;
 use leptos::attr::custom::custom_attribute;
 use leptos::tachys::html::InertElement;
 use leptos::{component, prelude::*, IntoView};
-use regex::Regex;
 use shiki::HighlighterEngine;
 use std::collections::HashMap;
-use std::sync::LazyLock;
 use tl::{HTMLTag, Node};
 
 use crate::highlight::highlight;
 use crate::markdown::parse;
-
-static NEW_LINE_BETWEEN_TEXT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(.+)\n(.+)").unwrap());
 
 #[component]
 /// Renders a markdown source into a Leptos component.
@@ -26,7 +21,7 @@ pub fn Mdx(source: String, components: Components) -> impl IntoView {
     let mut root_views = vec![];
     for node_handle in dom.children() {
         let node = node_handle.get(dom.parser()).expect("not a node");
-        root_views.push(process_element(node, dom.parser(), &components, true));
+        root_views.push(process_element(node, dom.parser(), &components, false));
     }
 
     AnyView::from(Fragment::new(root_views))
@@ -44,6 +39,7 @@ pub struct MdxComponentProps {
 pub struct Components {
     components: HashMap<String, Box<dyn Fn(MdxComponentProps) -> AnyView>>,
     highlighter: Option<&'static HighlighterEngine>,
+    hard_breaks: bool,
 }
 
 impl Components {
@@ -51,11 +47,16 @@ impl Components {
         Self {
             components: HashMap::new(),
             highlighter: None,
+            hard_breaks: false,
         }
     }
 
     pub fn set_highlighter(&mut self, highlighter: &'static HighlighterEngine) {
         self.highlighter = Some(highlighter);
+    }
+
+    pub fn set_hard_breaks(&mut self, hard_breaks: bool) {
+        self.hard_breaks = hard_breaks;
     }
 
     /// Register a new custom component that won't receive any props.
@@ -113,17 +114,16 @@ pub fn process_element(
     el: &Node,
     parser: &tl::Parser,
     components: &Components,
-    parse_new_lines: bool,
+    hard_breaks: bool,
 ) -> AnyView {
     match el {
         Node::Comment(_comment) => return ().into_any(),
         Node::Raw(raw) => {
             let mut text = raw.as_utf8_str().to_string();
 
-            if parse_new_lines {
-                text = NEW_LINE_BETWEEN_TEXT
-                    .replace_all(&text, "$1 <br /> $2")
-                    .to_string();
+            if hard_breaks {
+                let lines = text.trim_matches('\n');
+                text = text.replace(lines, &lines.replace('\n', "<br />\n"));
             }
 
             InertElement::new(text).into_any()
@@ -137,13 +137,17 @@ pub fn process_element(
                 }
             }
 
-            // we keep the line breaks into code and pre blocks
-            let parse_new_lines = parse_new_lines && name != "code" && name != "pre";
+            // we keep the line breaks into pre blocks
+            let hard_breaks = match name.as_ref() {
+                "p" | "li" => components.hard_breaks,
+                "pre" => false,
+                _ => hard_breaks,
+            };
 
             let mut child_views = vec![];
             for node_handle in tag.children().top().iter() {
                 let node = node_handle.get(parser).expect("not a node");
-                child_views.push(process_element(node, parser, components, parse_new_lines));
+                child_views.push(process_element(node, parser, components, hard_breaks));
             }
             // Custom elements
             if let Some(component) = components.get(&name) {
